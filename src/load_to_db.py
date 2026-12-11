@@ -100,6 +100,19 @@ def stage_csv(connection, source_bytes):
     return count
 
 
+def publish_report(connection, pending_report, report_path, snapshot_version):
+    try:
+        with connection:
+            # Hold the write lock from the version check through the file replacement.
+            connection.execute("BEGIN IMMEDIATE")
+            current_version = connection.execute("PRAGMA warehouse.data_version").fetchone()[0]
+            if current_version != snapshot_version:
+                raise OSError("another connection updated the database after this import")
+            pending_report.replace(report_path)
+    except (OSError, sqlite3.Error) as exc:
+        raise OSError(f"Import committed, but its report could not be published: {exc}") from exc
+
+
 def load_to_sqlite(csv_path=DEFAULT_CSV, db_path=DEFAULT_DB, report_path=None):
     csv_path = Path(csv_path).resolve()
     db_path = Path(db_path).resolve()
@@ -141,14 +154,12 @@ def load_to_sqlite(csv_path=DEFAULT_CSV, db_path=DEFAULT_DB, report_path=None):
                         f"Expected to publish {count} player records, found {stored_count}"
                     )
                 if directory is not None:
+                    snapshot_version = connection.execute("PRAGMA warehouse.data_version").fetchone()[0]
                     report_text = render_report(connection, hashlib.sha256(source_bytes).hexdigest())
                     pending_report = Path(directory) / "summary.md"
                     pending_report.write_text(report_text, encoding="utf-8")
             if directory is not None:
-                try:
-                    pending_report.replace(report_path)
-                except OSError as exc:
-                    raise OSError(f"Database refreshed, but the report could not be published: {exc}") from exc
+                publish_report(connection, pending_report, report_path, snapshot_version)
     return count
 
 

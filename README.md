@@ -30,7 +30,7 @@ The [field dictionary](data/data_dictionary_poker.csv) defines the 17 columns. T
 
 The importer validates the full CSV in an in-memory SQLite staging table before opening the destination database. A single transaction replaces the rows in `poker_raw`. A failed validation or database write leaves the previous snapshot in place. New databases receive the [explicit table schema](sql/schema.sql). Existing tables retain their definitions and indexes, and all new input goes through the same staging checks.
 
-The report is generated from the rows within the import transaction, then published after the database commits. Its source hash identifies the exact CSV snapshot. If publishing the report file fails after commit, rerun the command with a writable report path.
+The report is generated from the rows within the import transaction, then published after the database commits. A version check under the SQLite write lock prevents an older import from overwriting a newer report. The source hash identifies the exact CSV snapshot. If publication fails after commit, check the error before retrying.
 
 ## Bundled sample results
 

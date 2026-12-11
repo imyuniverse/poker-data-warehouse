@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from src.load_to_db import DEFAULT_CSV, FIELDS, ROOT, DataValidationError, load_to_sqlite
+from src.load_to_db import DEFAULT_CSV, FIELDS, ROOT, DataValidationError, load_to_sqlite, publish_report
 from src.report import render_report
 
 
@@ -197,6 +197,25 @@ class PipelineTests(unittest.TestCase):
             load_to_sqlite(self.csv_path, self.db_path, self.report_path)
         self.assertEqual(self.players(), [("replacement",)])
         self.assertIn("| Mean player ROI | 15.00% |", self.report_path.read_text(encoding="utf-8"))
+
+    def test_earlier_import_cannot_overwrite_newer_report(self):
+        def finish_second_import(*args):
+            self.write_csv([player("second", realized_roi=20.0, profitable=1)])
+            with patch("src.load_to_db.publish_report", publish_report):
+                load_to_sqlite(self.csv_path, self.db_path, self.report_path)
+            publish_report(*args)
+
+        for journal_mode in ("delete", "wal"):
+            with self.subTest(journal_mode=journal_mode):
+                self.assertEqual(self.query(f"PRAGMA journal_mode = {journal_mode}"), [(journal_mode,)])
+                self.write_csv([player("first")])
+                with patch("src.load_to_db.publish_report", side_effect=finish_second_import):
+                    with self.assertRaisesRegex(OSError, "another connection updated the database"):
+                        load_to_sqlite(self.csv_path, self.db_path, self.report_path)
+                self.assertEqual(self.players(), [("second",)])
+                report = self.report_path.read_text(encoding="utf-8")
+                self.assertIn("| Mean player ROI | 20.00% |", report)
+                self.assertEqual(list(self.report_path.parent.iterdir()), [self.report_path])
 
     def test_report_cannot_overwrite_input_or_sqlite_files(self):
         self.write_csv([player("P1")])
