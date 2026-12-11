@@ -126,6 +126,8 @@ def load_to_sqlite(csv_path=DEFAULT_CSV, db_path=DEFAULT_DB, report_path=None):
     db_path = Path(db_path).resolve()
     if csv_path == db_path:
         raise ValueError("CSV and database paths must be different")
+    if db_path.is_dir():
+        raise ValueError("Database path must name a file")
     if report_path is not None:
         report_path = Path(report_path).resolve()
         sqlite_paths = {db_path, *(Path(f"{db_path}{suffix}") for suffix in ("-journal", "-shm", "-wal"))}
@@ -141,6 +143,7 @@ def load_to_sqlite(csv_path=DEFAULT_CSV, db_path=DEFAULT_DB, report_path=None):
             connection.execute(schema.format(table="poker_stage"))
             count = stage_csv(connection, source_bytes)
 
+        db_path.parent.mkdir(parents=True, exist_ok=True)
         report_workspace = nullcontext()
         if report_path is not None:
             report_path.parent.mkdir(parents=True, exist_ok=True)

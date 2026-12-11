@@ -35,7 +35,7 @@ python3 src/dashboard.py
 
 Open `reports/player-dashboard.html` in a browser. If the database is already current, run only the dashboard command. Use `--db` and `--output` to choose another SQLite file or HTML destination.
 
-Switch between tournament volume, average buy-in (USD), and starting bankroll (buy-ins). Each group shows the player count, median realized ROI and percentage of players with ROI above zero. Selecting a group shows the count and share of players in each ROI band on a common scale. All cutoffs are fixed across snapshots. ROI bands include the lower bound and exclude the upper bound. The [SQLite query](sql/dashboard_cohorts.sql) computes group metrics and distribution counts. The generated HTML contains aggregated data and runs without a server or third-party browser assets.
+Switch between tournament volume, average buy-in (USD), starting bankroll (buy-ins), skill score, and tilt control score. Each group shows the player count, median realized ROI and percentage of players with ROI above zero. Selecting a group shows the count and share of players in each ROI band on a common scale. All cutoffs are fixed across snapshots. ROI bands include the lower bound and exclude the upper bound. The [SQLite query](sql/dashboard_cohorts.sql) computes group metrics and distribution counts. The generated HTML contains aggregated data and runs without a server or third-party browser assets.
 
 ## Tournament entries and ROI
 
@@ -121,7 +121,7 @@ python3 -m unittest discover -s tests -v
 
 The tests cover input validation, rollback, repeat imports, report generation and parity between the README metrics and the bundled sample. Dashboard tests cover cohort boundaries, ROI band counts, empty groups and report parity. Entry tests cover re-entries, duplicate rejection, UTC month boundaries and investment-weighted ROI. GitHub Actions runs the suite on pushes and pull requests.
 
-The original exploratory script is available separately with Pandas installed.
+A quick CSV inspection script is also included (standard library only):
 
 ```sh
 python3 src/explore.py

@@ -28,24 +28,29 @@ class DashboardTests(unittest.TestCase):
                     tournaments_played INTEGER,
                     avg_buyin REAL,
                     bankroll_buyins INTEGER,
+                    skill REAL,
+                    tilt_control REAL,
                     realized_roi REAL,
                     profitable INTEGER
                 )"""
             )
             connection.executemany(
-                "INSERT INTO poker_raw VALUES (?, ?, ?, ?, ?)",
-                [(*record, int(record[-1] > 0)) for record in records],
+                "INSERT INTO poker_raw VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (*record, None if record[-1] is None else int(record[-1] > 0))
+                    for record in records
+                ],
             )
 
     def test_exact_boundaries_even_and_odd_medians_and_bin_counts(self):
         self.create_snapshot([
-            (49, 9.99, 19, -100.01),
-            (50, 10, 20, -100),
-            (99, 24.99, 49, -75),
-            (100, 25, 50, 0),
-            (250, 50, 100, 25),
-            (499, 99.99, 199, 100),
-            (500, 100, 200, 200),
+            (49, 9.99, 19, 2.99, 2.99, -100.01),
+            (50, 10, 20, 3.0, 3.0, -100),
+            (99, 24.99, 49, 4.99, 4.99, -75),
+            (100, 25, 50, 5.0, 5.0, 0),
+            (250, 50, 100, 7.0, 7.0, 25),
+            (499, 99.99, 199, 8.5, 8.5, 100),
+            (500, 100, 200, 10.0, 10.0, 200),
         ])
 
         result = read_dashboard(self.db_path)
@@ -54,7 +59,15 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(overall["median_roi"], 0)
         self.assertEqual(overall["profitable_players"], 3)
         self.assertEqual(overall["bins"], [1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1])
-        for grouping, expected in zip(result["groupings"], ([1, 2, 1, 2, 1], [1, 2, 1, 2, 1], [1, 2, 1, 3])):
+        expected_counts = (
+            [1, 2, 1, 2, 1],
+            [1, 2, 1, 2, 1],
+            [1, 2, 1, 3],
+            [1, 2, 1, 3],
+            [1, 2, 1, 3],
+        )
+        self.assertEqual(len(result["groupings"]), len(expected_counts))
+        for grouping, expected in zip(result["groupings"], expected_counts):
             groups = grouping["groups"]
             self.assertEqual([group["players"] for group in groups], expected)
             self.assertEqual([group["profitable_players"] for group in groups],
@@ -75,15 +88,20 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(write_dashboard(self.db_path, self.output_path), 0)
         self.assertTrue(self.output_path.is_file())
 
+    def test_rejects_null_values_in_required_columns(self):
+        self.create_snapshot([(50, 10.0, 25, None, 5.0, 10.0)])
+        with self.assertRaisesRegex(ValueError, "NULL values in required dashboard columns"):
+            read_dashboard(self.db_path)
+
     def test_all_groups_use_one_sqlite_read_snapshot(self):
-        self.create_snapshot([(49, 5, 12, -12.5)])
+        self.create_snapshot([(49, 5, 12, 4.0, 4.0, -12.5)])
         with closing(sqlite3.connect(self.db_path)) as writer, writer:
             self.assertEqual(writer.execute("PRAGMA journal_mode = wal").fetchone(), ("wal",))
 
             def query_and_refresh(*args):
                 results = query_cohorts(*args)
                 if len(args) == 2:
-                    writer.execute("INSERT INTO poker_raw VALUES (500, 100, 250, 25, 1)")
+                    writer.execute("INSERT INTO poker_raw VALUES (500, 100, 250, 8.0, 8.0, 25, 1)")
                     writer.commit()
                 return results
 
