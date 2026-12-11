@@ -1,4 +1,4 @@
--- 1. 基础统计：总玩家数、平均学习时间、平均ROI
+-- 1. 基础统计：总玩家数、平均学习时间、玩家等权平均 ROI（%）
 SELECT 
     COUNT(DISTINCT player_id) AS total_players,
     ROUND(AVG(study_hours_week), 2) AS avg_study_hours,
@@ -14,14 +14,14 @@ SELECT
 FROM poker_raw
 GROUP BY went_broke;
 
--- 3. 谁是“技术流”？查看技能值 (skill) 前10名玩家的ROI和盈利率
+-- 3. 技能榜：查看技能值前 10 名的 ROI 和夺冠率，同分按玩家 ID 排序
 SELECT 
     player_id, 
     skill, 
     ROUND(realized_roi, 2) AS roi,
     ROUND(win_rate, 2) AS win_rate
 FROM poker_raw
-ORDER BY skill DESC
+ORDER BY skill DESC, player_id
 LIMIT 10;
 
 -- 4. 高级SQL：使用窗口函数 (Window Function) 对玩家进行排名
@@ -32,4 +32,5 @@ SELECT
     RANK() OVER (ORDER BY realized_roi DESC) AS roi_rank,
     skill
 FROM poker_raw
+ORDER BY roi_rank, player_id
 LIMIT 20;
