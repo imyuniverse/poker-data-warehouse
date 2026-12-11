@@ -227,6 +227,19 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.csv_path.read_bytes(), original)
         self.assertFalse(self.db_path.exists())
 
+    def test_database_parent_directory_created_only_after_validation(self):
+        nested_db = self.root / "nested" / "warehouse" / "poker.db"
+        self.write_csv([player("P1")], ["skill"])
+        with self.assertRaisesRegex(DataValidationError, "missing:.*player_id"):
+            load_to_sqlite(self.csv_path, nested_db)
+        self.assertFalse(nested_db.parent.exists())
+
+        self.write_csv([player("P1")])
+        with self.assertRaisesRegex(ValueError, "Database path must name a file"):
+            load_to_sqlite(self.csv_path, self.root)
+        self.assertEqual(load_to_sqlite(self.csv_path, nested_db), 1)
+        self.assertTrue(nested_db.is_file())
+
     def test_report_preserves_broke_label_and_calculates_odd_median(self):
         self.write_csv([
             player("P1", realized_roi=0.0, went_broke=1, final_bankroll_bi=0.5),

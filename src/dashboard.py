@@ -35,6 +35,18 @@ GROUPINGS = (
         "bankroll_buyins",
         ((20, "Under 20"), (50, "20–49"), (100, "50–99"), (None, "100+")),
     ),
+    (
+        "Skill",
+        "Skill score (0–10)",
+        "skill",
+        ((3, "Under 3"), (5, "3–<5"), (7, "5–<7"), (None, "7+")),
+    ),
+    (
+        "Tilt control",
+        "Tilt control score (0–10)",
+        "tilt_control",
+        ((3, "Under 3"), (5, "3–<5"), (7, "5–<7"), (None, "7+")),
+    ),
 )
 ROI_BANDS = (
     (-100, "Below −100%"),
@@ -80,9 +92,16 @@ def read_dashboard(db_path):
         raise ValueError(f"Database not found at {db_path}. Run python3 src/load_to_db.py first.")
 
     query = (ROOT / "sql" / "dashboard_cohorts.sql").read_text(encoding="utf-8")
+    required_columns = ("realized_roi", "profitable", *(column for _, _, column, _ in GROUPINGS))
+    null_check = " OR ".join(f"{column} IS NULL" for column in required_columns)
     with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as connection, connection:
         # All cohort queries describe the same SQLite read snapshot.
         connection.execute("BEGIN")
+        if connection.execute(f"SELECT 1 FROM poker_raw WHERE {null_check} LIMIT 1").fetchone():
+            raise ValueError(
+                "Database contains NULL values in required dashboard columns. "
+                "Re-import with python3 src/load_to_db.py."
+            )
         overall, = query_cohorts(connection, query)
         groupings = [
             {"label": name, "column_label": column_label, "groups": query_cohorts(connection, query, column, bands)}
