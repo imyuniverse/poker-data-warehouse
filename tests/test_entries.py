@@ -125,6 +125,19 @@ class EntryPipelineTests(unittest.TestCase):
         load_to_sqlite(db_path=self.db_path)
         self.assertEqual(self.query("SELECT COUNT(*) FROM fact_tournament_entry"), [(7,)])
 
+    def test_database_parent_directory_created_only_after_validation(self):
+        nested_db = self.root / "nested" / "warehouse" / "poker.db"
+        self.write_csv([])
+        with self.assertRaisesRegex(DataValidationError, "no tournament entries"):
+            load_entries(self.csv_path, nested_db)
+        self.assertFalse(nested_db.parent.exists())
+
+        with self.assertRaisesRegex(ValueError, "Database path must name a file"):
+            load_entries(SIMULATED_CSV, self.root)
+        metrics = load_entries(SIMULATED_CSV, nested_db)
+        self.assertTrue(nested_db.is_file())
+        self.assertEqual(metrics[-1]["entry_count"], 7)
+
 
 if __name__ == "__main__":
     unittest.main()

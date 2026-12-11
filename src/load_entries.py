@@ -48,6 +48,8 @@ def load_entries(csv_path=SIMULATED_CSV, db_path=DEFAULT_DB):
     sqlite_paths = {db_path, *(Path(f"{db_path}{suffix}") for suffix in ("-journal", "-shm", "-wal"))}
     if csv_path in sqlite_paths:
         raise ValueError("CSV must be separate from the database and SQLite sidecar files")
+    if db_path.is_dir():
+        raise ValueError("Database path must name a file")
 
     schema = (ROOT / "sql" / "entry_schema.sql").read_text(encoding="utf-8")
     query = (ROOT / "sql" / "entry_roi.sql").read_text(encoding="utf-8")
@@ -68,6 +70,7 @@ def load_entries(csv_path=SIMULATED_CSV, db_path=DEFAULT_DB):
             if conflict is not None:
                 raise DataValidationError(f"Tournament {conflict['tournament_id']} has conflicting UTC start times")
 
+        db_path.parent.mkdir(parents=True, exist_ok=True)
         connection.execute("ATTACH DATABASE ? AS warehouse", (str(db_path),))
         with connection:
             connection.execute("BEGIN IMMEDIATE")
