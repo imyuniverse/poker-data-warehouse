@@ -1,32 +1,175 @@
-import pandas as pd
+import argparse
+import csv
+import hashlib
+import io
+import math
 import sqlite3
-import os
+from contextlib import closing, nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-def load_to_sqlite():
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    csv_path = os.path.join(current_dir, '..', 'data', 'poker_tournament_survival.csv')
-    db_path = os.path.join(current_dir, '..', 'poker.db') # 数据库会生成在根目录
+if __package__:
+    from .report import render_report
+else:
+    from report import render_report
 
-    print("正在读取CSV数据...")
-    # 自动处理编码
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CSV = ROOT / "data" / "poker_tournament_survival.csv"
+DEFAULT_DB = ROOT / "poker.db"
+DEFAULT_REPORT = ROOT / "reports" / "summary.md"
+FIELDS = {
+    "player_id": str,
+    "skill": float,
+    "bankroll_mgmt": float,
+    "tilt_control": float,
+    "study_hours_week": float,
+    "tournaments_played": int,
+    "avg_field_size": int,
+    "avg_buyin": float,
+    "bankroll_buyins": int,
+    "itm_rate": float,
+    "final_table_rate": float,
+    "win_rate": float,
+    "biggest_cash_x": float,
+    "final_bankroll_bi": float,
+    "realized_roi": float,
+    "went_broke": int,
+    "profitable": int,
+}
+COLUMN_LIST = ", ".join(FIELDS)
+PLACEHOLDERS = ", ".join("?" for _ in FIELDS)
+
+
+class DataValidationError(ValueError):
+    pass
+
+
+def parse_field(field, raw_value):
+    value = raw_value.strip()
+    if not value:
+        raise DataValidationError(f"{field} is required")
+
+    convert = FIELDS[field]
     try:
-        df = pd.read_csv(csv_path)
-    except UnicodeDecodeError:
-        df = pd.read_csv(csv_path, encoding='latin-1')
+        parsed = convert(value)
+    except ValueError as exc:
+        raise DataValidationError(f"{field} must be a valid {convert.__name__}") from exc
+    if convert is float and not math.isfinite(parsed):
+        raise DataValidationError(f"{field} must be finite")
+    return parsed
 
-    print("正在连接SQLite数据库并写入数据...")
-    conn = sqlite3.connect(db_path)
-    
-    # 将DataFrame写入数据库，表名就叫 poker_raw
-    df.to_sql('poker_raw', conn, if_exists='replace', index=False)
-    
-    # 验证一下写进去了没有
-    cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM poker_raw;")
-    row_count = cursor.fetchone()[0]
-    
-    print(f"✅ 成功写入数据库！表名: poker_raw, 总行数: {row_count}")
-    conn.close()
+
+def stage_csv(connection, source_bytes):
+    try:
+        source = source_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        source = source_bytes.decode("latin-1")
+
+    reader = csv.reader(io.StringIO(source, newline=""), strict=True)
+    try:
+        header = next(reader, [])
+        if len(header) != len(set(header)):
+            raise DataValidationError("CSV header contains duplicate columns")
+        missing = sorted(FIELDS.keys() - set(header))
+        extra = sorted(set(header) - FIELDS.keys())
+        if missing or extra:
+            raise DataValidationError(f"Invalid CSV header (missing: {missing}, unexpected: {extra})")
+
+        positions = [header.index(field) for field in FIELDS]
+        insert = f"INSERT INTO poker_stage ({COLUMN_LIST}) VALUES ({PLACEHOLDERS})"
+        count = 0
+        for row in reader:
+            if not row:
+                continue
+            try:
+                if len(row) != len(header):
+                    raise DataValidationError(f"expected {len(header)} fields, found {len(row)}")
+                values = tuple(
+                    parse_field(field, row[index]) for field, index in zip(FIELDS, positions)
+                )
+                connection.execute(insert, values)
+            except (DataValidationError, sqlite3.IntegrityError, OverflowError) as exc:
+                raise DataValidationError(f"CSV line {reader.line_num}: {exc}") from exc
+            count += 1
+    except csv.Error as exc:
+        raise DataValidationError(f"CSV line {reader.line_num}: {exc}") from exc
+
+    if count == 0:
+        raise DataValidationError("CSV contains no player records")
+    return count
+
+
+def load_to_sqlite(csv_path=DEFAULT_CSV, db_path=DEFAULT_DB, report_path=None):
+    csv_path = Path(csv_path).resolve()
+    db_path = Path(db_path).resolve()
+    if csv_path == db_path:
+        raise ValueError("CSV and database paths must be different")
+    if report_path is not None:
+        report_path = Path(report_path).resolve()
+        sqlite_paths = {db_path, *(Path(f"{db_path}{suffix}") for suffix in ("-journal", "-shm", "-wal"))}
+        if report_path == csv_path or report_path in sqlite_paths:
+            raise ValueError("Report path must differ from the CSV, database and SQLite sidecar paths")
+        if report_path.is_dir():
+            raise ValueError("Report path must name a file")
+
+    source_bytes = csv_path.read_bytes()
+    schema = (ROOT / "sql" / "schema.sql").read_text(encoding="utf-8")
+    with closing(sqlite3.connect(":memory:")) as connection:
+        with connection:
+            connection.execute(schema.format(table="poker_stage"))
+            count = stage_csv(connection, source_bytes)
+
+        report_workspace = nullcontext()
+        if report_path is not None:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_workspace = TemporaryDirectory(prefix=".poker-report-", dir=report_path.parent)
+
+        with report_workspace as directory:
+            connection.execute("ATTACH DATABASE ? AS warehouse", (str(db_path),))
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute(schema.format(table="warehouse.poker_raw"))
+                connection.execute("DELETE FROM warehouse.poker_raw")
+                connection.execute(
+                    f"""INSERT INTO warehouse.poker_raw ({COLUMN_LIST})
+                    SELECT {COLUMN_LIST} FROM poker_stage"""
+                )
+                stored_count = connection.execute("SELECT COUNT(*) FROM warehouse.poker_raw").fetchone()[0]
+                if stored_count != count:
+                    raise sqlite3.IntegrityError(
+                        f"Expected to publish {count} player records, found {stored_count}"
+                    )
+                if directory is not None:
+                    report_text = render_report(connection, hashlib.sha256(source_bytes).hexdigest())
+                    pending_report = Path(directory) / "summary.md"
+                    pending_report.write_text(report_text, encoding="utf-8")
+            if directory is not None:
+                try:
+                    pending_report.replace(report_path)
+                except OSError as exc:
+                    raise OSError(f"Database refreshed, but the report could not be published: {exc}") from exc
+    return count
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Validate and load a poker player CSV into SQLite.")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Input CSV path")
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB, help="SQLite database path")
+    parser.add_argument(
+        "--report", type=Path, nargs="?", const=DEFAULT_REPORT, help="Generate a Markdown report at this path"
+    )
+    args = parser.parse_args()
+    if sqlite3.sqlite_version_info < (3, 37, 0):
+        parser.exit(1, "Error: SQLite 3.37 or later is required.\n")
+    try:
+        count = load_to_sqlite(args.csv, args.db, args.report)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        parser.exit(1, f"Error: {exc}\n")
+    print(f"Loaded {count:,} player records into poker_raw ({args.db}).")
+    if args.report is not None:
+        print(f"Report written to {args.report}.")
+
 
 if __name__ == "__main__":
-    load_to_sqlite()
+    main()

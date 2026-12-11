@@ -1,3 +1,7 @@
 *.db
+*.db-journal
+*.db-shm
+*.db-wal
+reports/
 __pycache__/
 .DS_Store
