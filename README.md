@@ -1,6 +1,6 @@
 # Poker Data Warehouse & Analytics
 
-A local Python and SQLite pipeline for analysing player-level poker tournament summaries. Each input row covers one player over the observed sample. The CSV contains aggregate results such as tournaments played, average buy-in and realized ROI.
+A local Python and SQLite warehouse for poker tournament analysis. The player-summary dataset contains aggregate results such as tournaments played, average buy-in and realized ROI. A separate simulated entry dataset demonstrates registration-level cost and ROI analysis.
 
 ## Run the pipeline
 
@@ -36,6 +36,42 @@ python3 src/dashboard.py
 Open `reports/player-dashboard.html` in a browser. If the database is already current, run only the dashboard command. Use `--db` and `--output` to choose another SQLite file or HTML destination.
 
 Switch between tournament volume, average buy-in (USD), and starting bankroll (buy-ins). Each group shows the player count, median realized ROI and percentage of players with ROI above zero. Selecting a group shows the count and share of players in each ROI band on a common scale. All cutoffs are fixed across snapshots. ROI bands include the lower bound and exclude the upper bound. The [SQLite query](sql/dashboard_cohorts.sql) computes group metrics and distribution counts. The generated HTML contains aggregated data and runs without a server or third-party browser assets.
+
+## Tournament entries and ROI
+
+Run the simulated entry import and display its ROI totals. It can run on a fresh database or alongside the player summaries in `poker.db`. Use `--db` to choose a separate database and `--csv` to supply another simulated snapshot.
+
+```sh
+python3 src/load_entries.py
+sqlite3 -header -column poker.db < sql/entry_roi.sql
+```
+
+The [bundled fixture](data/simulated_tournament_entries.csv) was written for this project. Each row is explicitly marked `simulated`. Its players, tournaments and monetary amounts are fictional.
+
+### Entry data contract
+
+| Fields | Meaning |
+| --- | --- |
+| `entry_id` | Stable ID for one registration. It must be unique in the snapshot. |
+| `data_origin` | Must be `simulated` in this import flow. |
+| `tournament_id`, `player_id`, `entry_number` | Together identify one registration. A player may register again for the same tournament with a different positive entry number. |
+| `tournament_started_at_utc` | Event start in `YYYY-MM-DDTHH:MM:SSZ` format. All rows for one tournament share its start time. |
+| `buy_in_cents`, `fee_cents`, `payout_cents` | Nonnegative integer USD cents. Investment is buy-in plus fee and must be positive. Gross payouts are credited to the entry that earned them. |
+| `finish_position` | A positive rank if recorded. Leave blank when the entry has no recorded rank. |
+
+The importer validates the CSV in a staging table, then transactionally refreshes `fact_tournament_entry`. Each file is a full replacement for that table, so rerunning it keeps the same registrations and totals. The player-summary pipeline continues to maintain its own `poker_raw` table.
+
+### Simulated verification
+
+`SIM-P001` has entries 1 and 2 in `SIM-T001`. Both cost $11.00, and only the second collects a payout. The fixture includes events on either side of the January–February UTC boundary.
+
+| Period | Entries | Invested | Payout | Net | ROI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2025-01 | 4 | $55.00 | $66.00 | $11.00 | +20.00% |
+| 2025-02 | 3 | $132.00 | $99.00 | -$33.00 | -25.00% |
+| Overall | 7 | $187.00 | $165.00 | -$22.00 | -11.76% |
+
+Months are based on the UTC tournament start. For each period, ROI is `100 × (total payouts − total investment) ÷ total investment`. Overall ROI divides the combined net by combined investment, giving months weight in proportion to how much was invested.
 
 ## Data contract and refresh
 
@@ -83,7 +119,7 @@ The pipeline retains `went_broke` as provided. The label's timing and relationsh
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover input validation, rollback, repeat imports, report generation and parity between the README metrics and the bundled sample. Dashboard coverage includes cohort boundaries, ROI band counts, empty groups and agreement with the report totals. GitHub Actions runs the suite on pushes and pull requests.
+The tests cover input validation, rollback, repeat imports, report generation and parity between the README metrics and the bundled sample. Dashboard tests cover cohort boundaries, ROI band counts, empty groups and report parity. Entry tests cover re-entries, duplicate rejection, UTC month boundaries and investment-weighted ROI. GitHub Actions runs the suite on pushes and pull requests.
 
 The original exploratory script is available separately with Pandas installed.
 
