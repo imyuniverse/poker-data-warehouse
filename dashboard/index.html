@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Player performance · Poker Data Warehouse</title>
+  <style>
+${styles}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <p class="source">Poker Data Warehouse</p>
+      <h1>Player performance</h1>
+      <p>Compare tournament results by volume, average buy-in, and starting bankroll.</p>
+    </header>
+
+    <section class="summary" aria-label="All players">
+      <dl id="summary" class="metrics"></dl>
+    </section>
+
+    <div class="workspace">
+      <section class="panel cohorts" aria-labelledby="cohorts-heading">
+        <h2 id="cohorts-heading">Compare groups</h2>
+        <div id="groupings" class="groupings" role="group" aria-label="Group players by"></div>
+        <table class="cohort-table">
+          <caption class="visually-hidden" id="cohort-caption"></caption>
+          <thead>
+            <tr>
+              <th id="group-column" scope="col">Group</th>
+              <th scope="col">Players</th>
+              <th scope="col">Median ROI</th>
+              <th scope="col">Profitable</th>
+            </tr>
+          </thead>
+          <tbody id="cohort-rows"></tbody>
+        </table>
+        <p class="hint">Select a group to inspect its ROI distribution.</p>
+      </section>
+
+      <section class="panel distribution" aria-labelledby="distribution-heading">
+        <div class="chart-header">
+          <h2 id="distribution-heading">ROI distribution</h2>
+          <label class="visually-hidden" for="cohort-select">Players shown in the ROI distribution</label>
+          <select id="cohort-select"></select>
+        </div>
+        <p id="chart-sample" class="chart-sample" role="status"></p>
+        <div id="chart" class="chart" role="group" aria-label="ROI distribution by band">
+          <div class="chart-key" aria-hidden="true">
+            <span>ROI band</span>
+            <span></span>
+            <span>Share</span>
+            <span>Players</span>
+          </div>
+          <div id="axis" class="axis" aria-hidden="true"></div>
+          <ul id="bins" class="bins"></ul>
+        </div>
+      </section>
+    </div>
+
+    <details class="methodology">
+      <summary>How to read the metrics</summary>
+      <p>Each row represents one player. Players have equal weight when calculating the median
+        and the share with ROI above zero. Zero ROI is break-even.</p>
+      <p>Starting bankroll is measured in buy-ins. ROI bands include the lower bound and exclude
+        the upper bound. The chart uses the same scale across groups. Empty groups display dashes
+        for median ROI and profitability.</p>
+    </details>
+    <noscript><p class="hint">Enable JavaScript to view the dashboard and use its controls.</p></noscript>
+  </main>
+  <script id="dashboard-data" type="application/json">${data}</script>
+  <script>
+${scripts}
+  </script>
+</body>
+</html>
