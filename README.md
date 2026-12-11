@@ -4,7 +4,7 @@ A local Python and SQLite pipeline for analysing player-level poker tournament s
 
 ## Run the pipeline
 
-Use Python 3.11 or newer with SQLite 3.37 or newer. The importer, report and tests use the Python standard library.
+Use Python 3.11 or newer with SQLite 3.37 or newer. The importer, report, dashboard generator and tests use the Python standard library.
 
 ```sh
 python3 src/load_to_db.py --report
@@ -23,6 +23,19 @@ sqlite3 -header -column poker.db < sql/queries.sql
 sqlite3 -header -column poker.db < sql/report_summary.sql
 sqlite3 -header -column poker.db < sql/report_by_profitability.sql
 ```
+
+## Player performance dashboard
+
+Generate an offline HTML dashboard from the current SQLite snapshot.
+
+```sh
+python3 src/load_to_db.py
+python3 src/dashboard.py
+```
+
+Open `reports/player-dashboard.html` in a browser. If the database is already current, run only the dashboard command. Use `--db` and `--output` to choose another SQLite file or HTML destination.
+
+Switch between tournament volume, average buy-in (USD), and starting bankroll (buy-ins). Each group shows the player count, median realized ROI and percentage of players with ROI above zero. Selecting a group shows the count and share of players in each ROI band on a common scale. All cutoffs are fixed across snapshots. ROI bands include the lower bound and exclude the upper bound. The [SQLite query](sql/dashboard_cohorts.sql) computes group metrics and distribution counts. The generated HTML contains aggregated data and runs without a server or third-party browser assets.
 
 ## Data contract and refresh
 
@@ -70,7 +83,7 @@ The pipeline retains `went_broke` as provided. The label's timing and relationsh
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover input validation, rollback, repeat imports, report generation and parity between the README metrics and the bundled sample. GitHub Actions runs them on pushes and pull requests.
+The tests cover input validation, rollback, repeat imports, report generation and parity between the README metrics and the bundled sample. Dashboard coverage includes cohort boundaries, ROI band counts, empty groups and agreement with the report totals. GitHub Actions runs the suite on pushes and pull requests.
 
 The original exploratory script is available separately with Pandas installed.
 
