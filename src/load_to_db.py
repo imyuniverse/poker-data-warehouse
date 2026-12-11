@@ -38,21 +38,23 @@ FIELDS = {
     "profitable": int,
 }
 COLUMN_LIST = ", ".join(FIELDS)
-PLACEHOLDERS = ", ".join("?" for _ in FIELDS)
 
 
 class DataValidationError(ValueError):
     pass
 
 
-def parse_field(field, raw_value):
+def parse_field(field, raw_value, convert, nullable):
     value = raw_value.strip()
     if not value:
+        if nullable:
+            return None
         raise DataValidationError(f"{field} is required")
 
-    convert = FIELDS[field]
     try:
         parsed = convert(value)
+    except DataValidationError:
+        raise
     except ValueError as exc:
         raise DataValidationError(f"{field} must be a valid {convert.__name__}") from exc
     if convert is float and not math.isfinite(parsed):
@@ -60,7 +62,10 @@ def parse_field(field, raw_value):
     return parsed
 
 
-def stage_csv(connection, source_bytes):
+def stage_csv(
+    connection, source_bytes, *, fields=FIELDS, table="poker_stage",
+    nullable_fields=(), record_label="player records",
+):
     try:
         source = source_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -71,13 +76,15 @@ def stage_csv(connection, source_bytes):
         header = next(reader, [])
         if len(header) != len(set(header)):
             raise DataValidationError("CSV header contains duplicate columns")
-        missing = sorted(FIELDS.keys() - set(header))
-        extra = sorted(set(header) - FIELDS.keys())
+        missing = sorted(fields.keys() - set(header))
+        extra = sorted(set(header) - fields.keys())
         if missing or extra:
             raise DataValidationError(f"Invalid CSV header (missing: {missing}, unexpected: {extra})")
 
-        positions = [header.index(field) for field in FIELDS]
-        insert = f"INSERT INTO poker_stage ({COLUMN_LIST}) VALUES ({PLACEHOLDERS})"
+        positions = [header.index(field) for field in fields]
+        columns = ", ".join(fields)
+        placeholders = ", ".join("?" for _ in fields)
+        insert = f"INSERT INTO {table} ({columns}) VALUES ({placeholders})"
         count = 0
         for row in reader:
             if not row:
@@ -86,7 +93,8 @@ def stage_csv(connection, source_bytes):
                 if len(row) != len(header):
                     raise DataValidationError(f"expected {len(header)} fields, found {len(row)}")
                 values = tuple(
-                    parse_field(field, row[index]) for field, index in zip(FIELDS, positions)
+                    parse_field(field, row[index], fields[field], field in nullable_fields)
+                    for field, index in zip(fields, positions)
                 )
                 connection.execute(insert, values)
             except (DataValidationError, sqlite3.IntegrityError, OverflowError) as exc:
@@ -96,7 +104,7 @@ def stage_csv(connection, source_bytes):
         raise DataValidationError(f"CSV line {reader.line_num}: {exc}") from exc
 
     if count == 0:
-        raise DataValidationError("CSV contains no player records")
+        raise DataValidationError(f"CSV contains no {record_label}")
     return count
 
 
